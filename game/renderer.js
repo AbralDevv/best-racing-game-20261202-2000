@@ -816,13 +816,13 @@ export function renderRoadRibbon(renderer, state, track) {
   const camWide = state.cameraMode === 'wide';
 
   const speedKmh = player.speed * MS_TO_KMH;
-  const camFollowDist = state.mode === 'countdown' ? 14.5 : camWide ? 14.2 : 11.2;
+  const camFollowDist = state.mode === 'countdown' ? 14.5 : camWide ? 14.2 : 9.6;
   const camDist = player.distance - camFollowDist;
   const camSample = sampleTrackAt(track, camDist);
   const playerSample = sampleTrackAt(track, player.distance);
 
   const focal = (camWide ? 710 : 760) - Math.min(48, speedKmh * 0.16);
-  const camHeight = camWide ? 5.1 : 4.45;
+  const camHeight = camWide ? 5.1 : 4.15;
   const camY = camSample.y + camHeight;
   const camVisualHalfW = camSample.halfWidth * 0.72;
   const camX = player.offset * camVisualHalfW * 0.68;

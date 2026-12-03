@@ -317,6 +317,10 @@ export function initGame() {
       state.raceTime = 84.18;
       state.animTime = 1.65;
       state.playerPeakSpeedKmh = 178;
+      // v3: real lap history so the LAST LAP delta chip reads −0.32s (30.87 vs best 31.19)
+      p.lapTimes = [30.87];
+      p.bestLap = 31.19;
+      p.lapStartTime = 84.18 - 12.4;
 
       // Place 3 distinct-silhouette rivals tightly within 14-33m ahead for contested wheel-to-wheel action
       const placeMap = {
