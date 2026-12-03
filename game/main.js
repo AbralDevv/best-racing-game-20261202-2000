@@ -2,9 +2,9 @@
 
 import { computePackPacing, createAiField, updateAiDriver } from './ai.js';
 import { createAudioEngine } from './audio.js';
-import { renderHudOverlay, syncDomUi } from './hud.js';
+import { computeCornerDecision, renderHudOverlay, syncDomUi } from './hud.js';
 import { createInputController, readDriverInput } from './input.js';
-import { computeGearAndRpm, MS_TO_KMH, stepCarPhysics } from './physics.js';
+import { computeGearAndRpm, KMH_TO_MS, MS_TO_KMH, stepCarPhysics } from './physics.js';
 import { createRenderer, renderRaceFrame } from './renderer.js';
 import { buildTrackGeometry, getTrackCatalog } from './tracks.js';
 
@@ -43,6 +43,7 @@ export function initGame() {
     lastCountdownBeep: 0,
     finishVersion: 0,
     playerPeakSpeedKmh: 0,
+    stageFrozen: false,
     drivers: [],
     player: null,
     particles: [],
@@ -187,7 +188,7 @@ export function initGame() {
       if (p.life <= 0) state.particles.splice(i, 1);
     }
 
-    if (state.mode === 'paused') return;
+    if (state.mode === 'paused' || state.stageFrozen) return;
 
     const playerControl = controlOverride || readDriverInput(input);
 
@@ -285,23 +286,210 @@ export function initGame() {
     audio.updateEngineAudio(state.player, true, track.spec.weather === 'rain');
   }
 
+  function stageShot(shotName) {
+    const preset = String(shotName || '').toLowerCase();
+    if (!preset) return false;
+    state.stageFrozen = false;
+
+    if (preset === 'cover') {
+      state.selectedTrackId = 'caldera';
+      state.selectedCarId = 'kestrel';
+      setupGrid('racing');
+      const L = track.totalLength;
+      const baseDist = L * 2 + 29 * track.segLen; // Final lap approaching Lighthouse Hairpin brake zone (150/100/50 boards)
+      const p = state.player;
+      p.distance = baseDist;
+      p.lap = 3;
+      p.offset = -0.22;
+      p.speed = 166 * KMH_TO_MS;
+      p.steer = 0.42;
+      p.slipAngle = 0.25;
+      p.roll = -0.35;
+      p.draftCharge = 0.72;
+      p.brake = 0;
+      p.throttle = 1;
+      p.earlyBrakePrepared = false;
+      p.cornerFeedback = '';
+      p.cornerFeedbackTimer = 0;
+      const gr = computeGearAndRpm(166, p.carSpec.stats.topSpeedKmh, 1, false);
+      p.gear = gr.gear;
+      p.rpm = gr.rpm;
+      state.raceTime = 84.18;
+      state.animTime = 1.65;
+      state.playerPeakSpeedKmh = 178;
+
+      // Place 3 distinct-silhouette rivals tightly within 14-33m ahead for contested wheel-to-wheel action
+      const placeMap = {
+        'ai-3': { gap: 14.5, off: 0.34, spd: 161, brake: 0.75, slip: 0.14 }, // P3 Okafor (Bullion V8)
+        'ai-2': { gap: 23.5, off: -0.38, spd: 158, brake: 0.85, slip: 0.18 }, // P2 Vance (Spire Mk-II)
+        'ai-1': { gap: 32.5, off: 0.14, spd: 156, brake: 0.6, slip: 0.12 }, // P1 Soler (Vespaio R-90)
+        'ai-4': { gap: -11.0, off: -0.25, spd: 163, brake: 0, slip: 0.08 },
+        'ai-5': { gap: -28.0, off: 0.22, spd: 160, brake: 0, slip: 0 },
+        'ai-6': { gap: -52.0, off: -0.1, spd: 157, brake: 0, slip: 0 },
+        'ai-7': { gap: -78.0, off: 0.2, spd: 154, brake: 0, slip: 0 },
+      };
+      for (const d of state.drivers) {
+        if (d.isPlayer) continue;
+        const cfg = placeMap[d.id];
+        if (!cfg) continue;
+        d.distance = baseDist + cfg.gap;
+        d.lap = 3;
+        d.offset = cfg.off;
+        d.speed = cfg.spd * KMH_TO_MS;
+        d.brake = cfg.brake;
+        d.slipAngle = cfg.slip;
+      }
+      // Twin dark drift skidmarks trailing behind the hero car into the braking approach
+      for (let k = 0; k < 14; k++) {
+        const sf = ((baseDist - k * 1.45) / track.segLen) % track.segCount;
+        recordSkidmark(sf < 0 ? sf + track.segCount : sf, -0.22 + k * 0.008, 0.28, false);
+      }
+      updateRaceStandings();
+      state.stageFrozen = true;
+      syncUiNow();
+      return true;
+    }
+
+    if (preset === 'rain') {
+      state.selectedTrackId = 'glasswater';
+      state.selectedCarId = 'vespaio';
+      setupGrid('racing');
+      const L = track.totalLength;
+      const baseDist = L * 1 + 97.9 * track.segLen; // Past seg 95 tower, right beside brake board 50 + crane + bridge in twilight rain
+      const p = state.player;
+      p.distance = baseDist;
+      p.lap = 2;
+      p.offset = -1.14;
+      p.speed = 158 * KMH_TO_MS;
+      p.steer = -0.34;
+      p.slipAngle = -0.22;
+      p.scrapeTimer = 0.44;
+      p.scrapeSide = -1;
+      p.scrapeCount = 1;
+      p.throttle = 0.85;
+      p.brake = 0.25;
+      p.cornerFeedback = 'BARRIER SCRAPE · SPARKS FLYING';
+      p.cornerFeedbackKind = 'scrape';
+      p.cornerFeedbackTimer = 1.1;
+      const gr = computeGearAndRpm(158, p.carSpec.stats.topSpeedKmh, 0.85, false);
+      p.gear = gr.gear;
+      p.rpm = gr.rpm;
+      state.raceTime = 48.62;
+      state.animTime = 2.15;
+      state.playerPeakSpeedKmh = 169;
+
+      const placeMap = {
+        'ai-3': { gap: 19.0, off: 0.28, spd: 155, brake: 0.55 },
+        'ai-2': { gap: 31.0, off: -0.18, spd: 151, brake: 0.7 },
+        'ai-1': { gap: 45.0, off: 0.12, spd: 154, brake: 0.45 },
+        'ai-4': { gap: -14.0, off: 0.2, spd: 152, brake: 0 },
+        'ai-5': { gap: -34.0, off: -0.2, spd: 149, brake: 0 },
+        'ai-6': { gap: -56.0, off: 0.1, spd: 147, brake: 0 },
+        'ai-7': { gap: -80.0, off: -0.3, spd: 145, brake: 0 },
+      };
+      for (const d of state.drivers) {
+        if (d.isPlayer) continue;
+        const cfg = placeMap[d.id];
+        if (!cfg) continue;
+        d.distance = baseDist + cfg.gap;
+        d.lap = 2;
+        d.offset = cfg.off;
+        d.speed = cfg.spd * KMH_TO_MS;
+        d.brake = cfg.brake;
+      }
+      for (let k = 0; k < 12; k++) {
+        const sf = ((baseDist - k * 1.4) / track.segLen) % track.segCount;
+        recordSkidmark(sf < 0 ? sf + track.segCount : sf, -1.08 + k * 0.015, 0.24, true);
+      }
+      for (let s = 0; s < 10; s++) emitParticle('spark', p, -1);
+      updateRaceStandings();
+      state.stageFrozen = true;
+      syncUiNow();
+      return true;
+    }
+
+    if (preset === 'finish') {
+      state.selectedTrackId = 'redrock';
+      state.selectedCarId = 'spire';
+      setupGrid('racing');
+      const totalRaceDist = track.totalLength * track.spec.laps;
+      const p = state.player;
+      p.distance = totalRaceDist + 68; // Post-checkered celebration glide framing Redrock mesas & sandstone arch
+      p.lap = 4;
+      p.offset = -0.26;
+      p.speed = 186 * KMH_TO_MS;
+      p.bestLap = 31.19;
+      p.cleanApexCount = 3;
+      p.finished = true;
+      p.finishTime = 98.42;
+      const gr = computeGearAndRpm(186, p.carSpec.stats.topSpeedKmh, 1, false);
+      p.gear = gr.gear;
+      p.rpm = gr.rpm;
+      state.raceTime = 98.42;
+      state.animTime = 1.15;
+      state.playerPeakSpeedKmh = 192;
+
+      const finishGaps = {
+        'ai-1': { dist: -18, off: 0.35, ft: 101.15 },
+        'ai-3': { dist: -32, off: -0.15, ft: 102.38 },
+        'ai-2': { dist: -48, off: 0.25, ft: 103.64 },
+        'ai-6': { dist: -62, off: -0.3, ft: 104.22 },
+        'ai-4': { dist: -76, off: 0.15, ft: 104.95 },
+        'ai-5': { dist: -92, off: -0.22, ft: 105.54 },
+        'ai-7': { dist: -110, off: 0.28, ft: 106.18 },
+      };
+      for (const d of state.drivers) {
+        if (d.isPlayer) continue;
+        const cfg = finishGaps[d.id];
+        if (!cfg) continue;
+        d.distance = totalRaceDist + cfg.dist;
+        d.offset = cfg.off;
+        d.finished = true;
+        d.finishTime = cfg.ft;
+      }
+      finishRace();
+      state.stageFrozen = true;
+      return true;
+    }
+
+    if (preset === 'grid') {
+      state.selectedTrackId = 'caldera';
+      state.selectedCarId = 'kestrel';
+      setupGrid('countdown');
+      state.countdownLights = 4;
+      state.countdownTimer = 0.85;
+      state.player.rpm = 6380;
+      state.player.throttle = 0.74;
+      state.stageFrozen = true;
+      syncUiNow();
+      return true;
+    }
+
+    return false;
+  }
+
   const actions = {
     selectTrack(trackId) {
+      state.stageFrozen = false;
       state.selectedTrackId = trackId;
       setupGrid('garage');
     },
     selectCar(carId) {
+      state.stageFrozen = false;
       state.selectedCarId = carId;
       setupGrid('garage');
     },
     startRace() {
+      state.stageFrozen = false;
       audio.resume();
       setupGrid('countdown');
     },
     openGarage() {
+      state.stageFrozen = false;
       setupGrid('garage');
     },
     nextTrack() {
+      state.stageFrozen = false;
       const catalog = getTrackCatalog();
       const idx = catalog.findIndex((t) => t.id === state.selectedTrackId);
       state.selectedTrackId = catalog[(idx + 1) % catalog.length].id;
@@ -313,6 +501,7 @@ export function initGame() {
       syncUiNow();
     },
     togglePause() {
+      state.stageFrozen = false;
       if (state.mode === 'racing') state.mode = 'paused';
       else if (state.mode === 'paused') state.mode = 'racing';
       syncUiNow();
@@ -329,6 +518,7 @@ export function initGame() {
 
   const input = createInputController(canvas, (code) => {
     audio.resume();
+    if (state.stageFrozen) state.stageFrozen = false;
     if (state.mode === 'garage' && (code === 'Enter' || code === 'Space')) {
       actions.startRace();
       return;
@@ -391,6 +581,7 @@ export function initGame() {
         cornerDir: sample.cornerZone ? sample.cornerZone.dir : (lookAhead.cornerZone ? lookAhead.cornerZone.dir : 0),
         zoneName: sample.zoneName,
       },
+      decision: computeCornerDecision(state, track),
       pack: {
         aiCount: aiDrivers.length,
         aiAvgDistance: aiDrivers.reduce((s, d) => s + d.distance, 0) / Math.max(1, aiDrivers.length),
@@ -401,8 +592,14 @@ export function initGame() {
     };
   };
 
-  // Start in interactive Garage with live animated coastal track behind it
-  setupGrid('garage');
+  // Expose deterministic screenshot staging hook for reproducible captures.
+  window.__CRESTLINE_STAGE__ = stageShot;
+
+  // Start in interactive Garage unless a deterministic ?shot= preset is requested.
+  const shotParam = new URLSearchParams(window.location.search).get('shot');
+  if (!shotParam || !stageShot(shotParam)) {
+    setupGrid('garage');
+  }
 
   let lastTs = performance.now();
   let acc = 0;

@@ -489,9 +489,196 @@ export function drawStartCountdown(ctx, state) {
   ctx.restore();
 }
 
+export function computeCornerDecision(state, track) {
+  if (state.mode !== 'racing' || !state.player || !track) return null;
+  const player = state.player;
+  const speedKmh = Math.round(player.speed * MS_TO_KMH);
+  const segLen = track.segLen;
+  const n = track.segCount;
+  const wrapped = ((player.distance % track.totalLength) + track.totalLength) % track.totalLength;
+  const pIdx = Math.floor(wrapped / segLen) % n;
+
+  // Check current segment or up to ~115m ahead for a serious braking corner (TIGHT / HAIRPIN)
+  let targetCorner = null;
+  let stepsAhead = 0;
+  for (let s = 0; s <= 28; s++) {
+    const seg = track.segments[(pIdx + s) % n];
+    const c = seg.brakeZone || seg.cornerZone;
+    if (c && c.severity !== 'SWEEPER') {
+      targetCorner = c;
+      stepsAhead = s;
+      break;
+    }
+  }
+  if (!targetCorner) return null;
+
+  const toTurnStartSteps = (targetCorner.start - pIdx + n) % n;
+  const inCornerZone = Boolean(track.segments[pIdx].cornerZone && track.segments[pIdx].cornerZone.index === targetCorner.index);
+  const distM = inCornerZone
+    ? Math.max(0, Math.round(((targetCorner.apex - pIdx + n) % n) * segLen))
+    : Math.max(0, Math.round(toTurnStartSteps * segLen));
+
+  // Ignore if already past the apex or cruising well below target speed unless boost/armed is active
+  if (inCornerZone && distM > 140 && !player.apexBoostTimer) return null;
+  if (speedKmh < targetCorner.targetSpeedKmh + 8 && !player.earlyBrakePrepared && player.apexBoostTimer <= 0.05) {
+    return null;
+  }
+
+  let closeRival = null;
+  let bestGap = 42;
+  for (const d of state.drivers) {
+    if (d.isPlayer) continue;
+    let gap = d.distance - player.distance;
+    if (gap < -track.totalLength * 0.5) gap += track.totalLength;
+    if (gap > track.totalLength * 0.5) gap -= track.totalLength;
+    if (gap > 3 && gap < bestGap) {
+      bestGap = gap;
+      closeRival = { driver: d, gapM: Math.round(gap) };
+    }
+  }
+
+  return {
+    corner: targetCorner,
+    distM,
+    inCornerZone,
+    stepsAhead,
+    speedKmh,
+    targetKmh: targetCorner.targetSpeedKmh,
+    overspeed: Math.max(0, speedKmh - targetCorner.targetSpeedKmh),
+    armed: Boolean(player.earlyBrakePrepared),
+    braking: player.brake > 0.16,
+    apexActive: player.apexBoostTimer > 0.05,
+    bonusPct: Math.round((player.carSpec.stats.apexBonus - 1) * 100),
+    closeRival,
+  };
+}
+
+export function drawCornerDecisionCard(ctx, state, track) {
+  const dec = computeCornerDecision(state, track);
+  if (!dec) return;
+
+  // Strictly docked in top-right sky below action buttons (x=964..1264, y=56..206 — 0px on road!)
+  const bx = 964;
+  const by = 56;
+  const bw = 300;
+  const bh = 150;
+
+  ctx.save();
+  drawRoundedBox(ctx, bx, by, bw, bh, 9);
+  ctx.fillStyle = 'rgba(11, 17, 27, 0.90)';
+  ctx.fill();
+  ctx.strokeStyle = dec.apexActive
+    ? '#2ec27e'
+    : dec.armed
+    ? '#f2b438'
+    : dec.overspeed > 35
+    ? '#ff4c38'
+    : 'rgba(242, 180, 56, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Left severity accent stripe
+  ctx.fillStyle = dec.apexActive || dec.armed ? '#2ec27e' : '#ff4c38';
+  ctx.fillRect(bx, by + 10, 5, bh - 20);
+
+  // Top decision status header
+  const headerLabel = dec.apexActive
+    ? 'APEX BOOST · EXIT FIRE!'
+    : dec.armed
+    ? 'APEX ARMED · CLIP KERB'
+    : `DECISION · ${dec.distM}M ${dec.corner.severity}`;
+  ctx.fillStyle = dec.apexActive ? '#7bffbf' : dec.armed ? '#ffe28a' : '#ff806e';
+  ctx.font = '900 13px "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(headerLabel, bx + 14, by + 10);
+
+  // Speed threat readout on top right
+  ctx.textAlign = 'right';
+  ctx.fillStyle = dec.overspeed > 30 && !dec.armed ? '#ff5c47' : '#f6eedc';
+  ctx.font = '800 12px "Consolas", monospace';
+  ctx.fillText(`${dec.speedKmh} → ${dec.targetKmh} KM/H`, bx + bw - 12, by + 11);
+
+  // Corner & close pack context subtitle
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#b4c2d4';
+  ctx.font = '700 10.5px "Consolas", monospace';
+  const contextLine = dec.closeRival
+    ? `${dec.corner.name.toUpperCase()} · P${dec.closeRival.driver.position} ${dec.closeRival.gapM}M AHEAD`
+    : `${dec.corner.name.toUpperCase()} · +${dec.overspeed} KM/H HOT`;
+  ctx.fillText(contextLine, bx + 14, by + 30);
+
+  // Divider
+  ctx.strokeStyle = 'rgba(246, 238, 220, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(bx + 14, by + 49);
+  ctx.lineTo(bx + bw - 12, by + 49);
+  ctx.stroke();
+
+  // Binary Dilemma Option 1: Early Brake -> Clean Apex Boost
+  const row1Y = by + 57;
+  drawRoundedBox(ctx, bx + 12, row1Y, bw - 24, 38, 6);
+  ctx.fillStyle = dec.armed || dec.apexActive ? 'rgba(30, 108, 72, 0.55)' : 'rgba(22, 34, 48, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = dec.armed || dec.apexActive ? '#2ec27e' : 'rgba(46, 194, 126, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  drawRoundedBox(ctx, bx + 19, row1Y + 8, 24, 22, 4);
+  ctx.fillStyle = '#2ec27e';
+  ctx.fill();
+  ctx.fillStyle = '#0c1612';
+  ctx.font = '900 12px "Consolas", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('S', bx + 31, row1Y + 19);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f6eedc';
+  ctx.font = '800 12px "Trebuchet MS", sans-serif';
+  ctx.fillText(dec.armed ? 'EARLY BRAKE ARMED' : 'BRAKE EARLY', bx + 51, row1Y + 19);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#87f5be';
+  ctx.font = '800 11px "Consolas", monospace';
+  ctx.fillText(`+${dec.bonusPct}% APEX EXIT`, bx + bw - 20, row1Y + 19);
+
+  // Binary Dilemma Option 2: Late Dive / Push Flat -> Risk Wide
+  const row2Y = by + 102;
+  drawRoundedBox(ctx, bx + 12, row2Y, bw - 24, 38, 6);
+  ctx.fillStyle = !dec.armed && !dec.braking ? 'rgba(92, 30, 26, 0.45)' : 'rgba(22, 34, 48, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = !dec.armed && !dec.braking ? '#ff5944' : 'rgba(242, 180, 56, 0.38)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  drawRoundedBox(ctx, bx + 19, row2Y + 8, 24, 22, 4);
+  ctx.fillStyle = '#f2b438';
+  ctx.fill();
+  ctx.fillStyle = '#18120a';
+  ctx.font = '900 12px "Consolas", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('W', bx + 31, row2Y + 19);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f6eedc';
+  ctx.font = '800 12px "Trebuchet MS", sans-serif';
+  const pushLabel = dec.closeRival ? `DIVE P${dec.closeRival.driver.position} INSIDE` : 'PUSH LATE ENTRY';
+  ctx.fillText(pushLabel, bx + 51, row2Y + 19);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffa294';
+  ctx.font = '800 11px "Consolas", monospace';
+  ctx.fillText('RISK WASH WIDE', bx + bw - 20, row2Y + 19);
+
+  ctx.restore();
+}
+
 export function renderHudOverlay(ctx, state, track) {
   if (state.mode === 'garage') return;
   drawTopTimingTower(ctx, state, track);
+  drawCornerDecisionCard(ctx, state, track);
   drawCircuitMinimap(ctx, state, track);
   drawAnalogDash(ctx, state);
   drawStartCountdown(ctx, state);

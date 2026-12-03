@@ -1090,25 +1090,38 @@ export function renderRoadRibbon(renderer, state, track) {
         const speedKmhNow = player.speed * MS_TO_KMH;
         const tooHot = speedKmhNow > bz.targetSpeedKmh + 22 && player.brake < 0.2;
         ribColor = player.earlyBrakePrepared
-          ? 'rgba(46, 194, 126, 0.52)'
+          ? 'rgba(46, 212, 134, 0.68)'
           : tooHot
-          ? 'rgba(235, 74, 54, 0.54)'
-          : 'rgba(242, 180, 56, 0.44)';
+          ? 'rgba(245, 72, 52, 0.70)'
+          : 'rgba(242, 180, 56, 0.60)';
+        // High-visibility brake zone threshold bars every 4 segments so brake zone reads at thumbnail scale
+        if (far.segIdx % 4 === 0) {
+          drawQuad(
+            ctx,
+            near.sx,
+            near.sy,
+            near.rw * 0.88,
+            far.sx,
+            far.sy,
+            far.rw * 0.88,
+            player.earlyBrakePrepared ? 'rgba(46, 194, 126, 0.20)' : 'rgba(245, 68, 48, 0.22)'
+          );
+        }
       } else if (cz) {
         ribOffset = cz.dir * 0.56;
         ribColor = player.apexBoostTimer > 0 || player.earlyBrakePrepared
-          ? 'rgba(46, 224, 138, 0.54)'
-          : 'rgba(242, 180, 56, 0.34)';
+          ? 'rgba(46, 224, 138, 0.62)'
+          : 'rgba(242, 180, 56, 0.44)';
       }
       if (far.segIdx % 2 === 0) {
         drawQuad(
           ctx,
           near.sx + near.rw * ribOffset,
           near.sy,
-          near.rw * 0.085,
+          near.rw * 0.115,
           far.sx + far.rw * ribOffset,
           far.sy,
-          far.rw * 0.085,
+          far.rw * 0.115,
           ribColor
         );
       }
@@ -1118,16 +1131,16 @@ export function renderRoadRibbon(renderer, state, track) {
     const skids = skidBySeg.get(far.segIdx);
     if (skids) {
       for (const sk of skids) {
-        const col = sk.wet ? 'rgba(10, 16, 24, 0.45)' : 'rgba(16, 17, 21, 0.58)';
-        for (const wheelShift of [-0.075, 0.075]) {
+        const col = sk.wet ? 'rgba(10, 16, 24, 0.58)' : 'rgba(12, 13, 17, 0.78)';
+        for (const wheelShift of [-0.082, 0.082]) {
           drawQuad(
             ctx,
             near.sx + near.rw * (sk.offset + wheelShift),
             near.sy,
-            near.rw * 0.026,
+            near.rw * 0.036,
             far.sx + far.rw * (sk.offset + wheelShift),
             far.sy,
-            far.rw * 0.026,
+            far.rw * 0.036,
             col
           );
         }
@@ -1239,19 +1252,19 @@ export function renderRoadRibbon(renderer, state, track) {
   // Hero tire-smoke / wet spray plumes directly behind rear tires when drifting!
   if ((Math.abs(player.slipAngle) > 0.14 || (track.spec.weather === 'rain' && speedKmh > 95)) && player.speed > 18) {
     const isWet = track.spec.weather === 'rain';
-    const smokeAmt = Math.max(Math.abs(player.slipAngle) * 1.8, isWet ? 0.45 : 0);
+    const smokeAmt = Math.max(Math.abs(player.slipAngle) * 2.2, isWet ? 0.52 : 0);
     ctx.save();
     for (const wheelSide of [-1, 1]) {
       const wx = heroX + wheelSide * heroScale * 54;
       const wy = heroY - heroScale * 6;
-      for (let p = 0; p < 5; p++) {
-        const ph = (state.animTime * 4.5 + p * 0.21 + (wheelSide > 0 ? 0.1 : 0)) % 1;
-        const px = wx - player.slipAngle * 68 * ph + wheelSide * (8 + ph * 22);
-        const py = wy + ph * 16 - Math.sin(ph * Math.PI) * 18;
-        const rad = heroScale * (12 + ph * 24) * Math.min(1.1, smokeAmt);
+      for (let p = 0; p < 6; p++) {
+        const ph = (state.animTime * 4.5 + p * 0.17 + (wheelSide > 0 ? 0.09 : 0)) % 1;
+        const px = wx - player.slipAngle * 82 * ph + wheelSide * (10 + ph * 26);
+        const py = wy + ph * 14 - Math.sin(ph * Math.PI) * 22;
+        const rad = heroScale * (15 + ph * 30) * Math.min(1.25, smokeAmt);
         ctx.fillStyle = isWet
-          ? `rgba(186, 224, 248, ${(0.34 * (1 - ph)).toFixed(2)})`
-          : `rgba(242, 238, 228, ${(0.42 * (1 - ph)).toFixed(2)})`;
+          ? `rgba(186, 224, 248, ${(0.44 * (1 - ph)).toFixed(2)})`
+          : `rgba(248, 244, 234, ${(0.68 * (1 - ph)).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.fill();

@@ -359,8 +359,9 @@ html, body {
 
 .finish-badge {
   font-family: var(--font-display);
-  font-size: 32px;
-  letter-spacing: 2px;
+  font-size: 27px;
+  letter-spacing: 1.4px;
+  white-space: nowrap;
   color: var(--gold);
 }
 
